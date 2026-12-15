@@ -1,16 +1,6 @@
-// URUTAN 24 KOLOM KELAS PERSIS SEPERTI DI SHEET "lamp 1"
-const URUTAN_KELAS_LAMP1 = [
-    "X TEI 1", "X TEI 2", "X TEI 3", "X DKV", "X KI", "X TKJ 1", "X TKJ 2", "X TKJ 3",
-    "XI TEI 1", "XI TEI 2", "XI TEI 3", "XI DKV", "XI KI", "XI TKJ 1", "XI TKJ 2", "XI TKJ 3",
-    "XII TEI 1", "XII TEI 2", "XII TEI 3", "XII DKV", "XII KI", "XII TKJ 1", "XII TKJ 2", "XII TKJ 3"
-];
-
-// URUTAN KOLOM TAMPILAN DI SHEET "JADWAL SEMESTER GANJIL 26/27"
-const URUTAN_KELAS_JADWAL = [
-    "X TKJ 1", "X TKJ 2", "X TKJ 3", "X TEI 1", "X TEI 2", "X TEI 3", "X DKV", "X KI",
-    "XI TKJ 1", "XI TKJ 2", "XI TKJ 3", "XI TEI 1", "XI TEI 2", "XI TEI 3", "XI DKV", "XI KI",
-    "XII TKJ 1", "XII TKJ 2", "XII TKJ 3", "XII TEI 1", "XII TEI 2", "XII TEI 3", "XII DKV", "XII KI"
-];
+// VARIABEL DINAMIS UNTUK DAFTAR KELAS (OTOMATIS TERISI DARI CSV)
+let daftarKelasCSV = [];       // Urutan kelas sesuai kolom di file lamp 1
+let urutanKelasTampil = [];    // Urutan kolom kelas yang ditampilkan di tabel jadwal (bisa diatur user)
 
 const STRUKTUR_WAKTU = [
     { hari: "SENIN", jamList: ["07.15 - 07.55", "07.55 - 08.35", "08.35 - 09.15", "09.35 - 10.15", "10.15 - 10.55", "10.55 - 11.35", "12.15 - 12.55", "12.55 - 13.35", "13.35 - 14.15", "14.15 - 14.55"] },
@@ -22,7 +12,7 @@ const STRUKTUR_WAKTU = [
 
 let dataBebanMengajar = [];
 let jadwalMatriks = {};
-let selTerpilih = null; // Menyimpan { hari, jamIdx, kelas } saat mode SWAP
+let selTerpilih = null;
 
 // ==========================================
 // 1. PARSER CSV STANDAR
@@ -52,36 +42,102 @@ function parseCSVText(text) {
 }
 
 // ==========================================
-// 2. OPSI A: BACA FILE CSV LAMP 1
+// 2. AUTO-DETECT HEADER KELAS & BACA CSV LAMP 1
 // ==========================================
 function prosesUploadCSV() {
     const fileInput = document.getElementById('csv-file');
     if (!fileInput.files || fileInput.files.length === 0) {
-        tampilStatus('status-import', "Pilih file .csv dari sheet lamp 1 terlebih dahulu!", false);
+        tampilStatus('status-import', "Pilih file .csv pembagian jam terlebih dahulu!", false);
         return;
     }
     const reader = new FileReader();
     reader.onload = function(e) {
         const semuaBaris = parseCSVText(e.target.result);
-        ekstrakDataDariBaris(semuaBaris);
+        ekstrakDataUniversal(semuaBaris);
     };
     reader.readAsText(fileInput.files[0]);
 }
 
-function ekstrakDataDariBaris(semuaBaris) {
+function ekstrakDataUniversal(semuaBaris) {
+    // Cari baris header utama yang memuat "NAMA GURU" dan "MATA PELAJARAN"
+    let headerRowIdx = -1;
+    for (let r = 0; r < semuaBaris.length; r++) {
+        const rowStr = semuaBaris[r].join("|").toUpperCase();
+        if (rowStr.includes("NAMA GURU") && (rowStr.includes("MATA PELAJARAN") || rowStr.includes("MAPEL"))) {
+            headerRowIdx = r;
+            break;
+        }
+    }
+
+    if (headerRowIdx === -1) {
+        tampilStatus('status-import', "Header tabel (kolom NAMA GURU & MATA PELAJARAN) tidak ditemukan dalam file CSV.", false);
+        return;
+    }
+
+    const headerRow1 = semuaBaris[headerRowIdx];
+    const headerRow2 = semuaBaris[headerRowIdx + 1] || [];
+
+    // Deteksi kolom kelas mulai dari index 4 (setelah NO, NAMA, KODE, MAPEL)
+    // Berhenti sebelum kolom JAM / JUMLAH / TOTAL / TUGAS TAMBAHAN
+    daftarKelasCSV = [];
+    let currentTingkat = "";
+    let dataStartRow = headerRowIdx + 1;
+
+    // Cek apakah baris di bawah headerRow1 adalah sub-header nama kelas (seperti TEI1, TEI2, atau 7A, 7B)
+    const cekSubHeader = (headerRow2[1] || "").trim() === "" && (headerRow2[3] || "").trim() === "";
+    if (cekSubHeader) {
+        dataStartRow = headerRowIdx + 2;
+    }
+
+    for (let c = 4; c < headerRow1.length; c++) {
+        const h1 = (headerRow1[c] || "").replace(/\s+/g, ' ').trim();
+        const h2 = cekSubHeader ? (headerRow2[c] || "").replace(/\s+/g, ' ').trim() : "";
+
+        const upperH1 = h1.toUpperCase();
+        // Berhenti jika sudah menyentuh kolom rekapitulasi di sebelah kanan
+        if (upperH1.includes("JAM") || upperH1.includes("JUMLAH") || upperH1.includes("TOTAL") || upperH1.includes("TUGAS") || upperH1.includes("BEBAN")) {
+            break;
+        }
+
+        if (cekSubHeader) {
+            // Format 2 baris header (misal: h1 = "KELAS X", h2 = "TEI1")
+            if (h1 !== "") {
+                // Bersihkan kata "KELAS " agar lebih ringkas (misal "KELAS X" -> "X")
+                currentTingkat = h1.replace(/^KELAS\s+/i, '').trim();
+            }
+            if (h2 !== "") {
+                const namaKelas = currentTingkat ? `${currentTingkat} ${h2}` : h2;
+                daftarKelasCSV.push({ colIndex: c, nama: namaKelas });
+            }
+        } else {
+            // Format 1 baris header langsung (misal: h1 = "X IPA 1" atau "7A")
+            if (h1 !== "") {
+                daftarKelasCSV.push({ colIndex: c, nama: h1 });
+            }
+        }
+    }
+
+    if (daftarKelasCSV.length === 0) {
+        tampilStatus('status-import', "Tidak ditemukan kolom kelas di sebelah kanan kolom Mata Pelajaran.", false);
+        return;
+    }
+
+    // Ekstrak data beban mengajar guru mulai dari baris dataStartRow
     dataBebanMengajar = [];
     let currentNama = "", currentKode = "";
 
-    semuaBaris.forEach(cols => {
-        if (cols.length < 10) return;
+    for (let r = dataStartRow; r < semuaBaris.length; r++) {
+        const cols = semuaBaris[r];
+        if (cols.length < 5) continue;
+
         const col0 = (cols[0] || "").trim();
         const col1 = (cols[1] || "").replace(/\s+/g, ' ').trim();
         const col2 = (cols[2] || "").trim();
         const col3 = (cols[3] || "").replace(/\s+/g, ' ').trim();
 
         const upperCol1 = col1.toUpperCase();
-        if (col0.toUpperCase() === "NO" || upperCol1.includes("NAMA GURU") || upperCol1.startsWith("NIP") || upperCol1.includes("JUMLAH") || upperCol1.includes("TOTAL") || upperCol1.includes("KEPALA SMK")) {
-            return;
+        if (col0.toUpperCase() === "NO" || upperCol1.startsWith("NIP") || upperCol1.includes("JUMLAH") || upperCol1.includes("TOTAL") || upperCol1.includes("KEPALA")) {
+            continue;
         }
 
         if (col1 !== "" && col2 !== "") {
@@ -90,30 +146,93 @@ function ekstrakDataDariBaris(semuaBaris) {
         }
 
         const mapel = col3;
-        if (!currentKode || !mapel) return;
+        if (!currentKode || !mapel) continue;
 
-        for (let i = 0; i < URUTAN_KELAS_LAMP1.length; i++) {
-            const jp = parseInt((cols[i + 4] || "").trim());
+        daftarKelasCSV.forEach(klsObj => {
+            const jp = parseInt((cols[klsObj.colIndex] || "").trim());
             if (!isNaN(jp) && jp > 0) {
                 dataBebanMengajar.push({
-                    kode: currentKode, nama: currentNama, mapel: mapel,
-                    kelas: URUTAN_KELAS_LAMP1[i], jp: jp
+                    kode: currentKode,
+                    nama: currentNama,
+                    mapel: mapel,
+                    kelas: klsObj.nama,
+                    jp: jp
                 });
             }
-        }
-    });
+        });
+    }
 
     if (dataBebanMengajar.length === 0) {
-        tampilStatus('status-import', "Tidak ditemukan data JP di file CSV ini.", false);
+        tampilStatus('status-import', "Kolom kelas terdeteksi, tetapi tidak ditemukan angka JP pada baris guru.", false);
         return;
     }
 
-    tampilStatus('status-import', `Berhasil membaca ${dataBebanMengajar.length} penugasan kelas dari lamp 1!`, true);
+    // Set urutan kelas default sesuai CSV, lalu tampilkan panel pengatur urutan
+    urutanKelasTampil = daftarKelasCSV.map(k => k.nama);
+    tampilkanPanelUrutanKelas();
+
+    const bebanPerKelas = {};
+    dataBebanMengajar.forEach(d => {
+        bebanPerKelas[d.kelas] = (bebanPerKelas[d.kelas] || 0) + d.jp;
+    });
+    const maxBebanKelas = Math.max(...Object.values(bebanPerKelas));
+    const totalSlotTersedia = STRUKTUR_WAKTU.reduce((sum, h) => sum + h.jamList.length, 0) - 1;
+
+    tampilStatus(
+        'status-import',
+        `Berhasil mendeteksi ${urutanKelasTampil.length} kelas & ${dataBebanMengajar.length} penugasan! Maksimal beban kelas: ${maxBebanKelas} JP dari ${totalSlotTersedia} slot tersedia.`,
+        maxBebanKelas <= totalSlotTersedia
+    );
     renderRingkasan();
 }
 
 // ==========================================
-// 3. OPSI B: MUAT JADWAL YANG SUDAH ADA (.CSV)
+// 3. PENGATURAN URUTAN KOLOM KELAS (CUSTOM)
+// ==========================================
+function tampilkanPanelUrutanKelas() {
+    document.getElementById('panel-urutan-kelas').style.display = 'block';
+    document.getElementById('jumlah-kelas-terdeteksi').innerText = urutanKelasTampil.length;
+    document.getElementById('input-urutan-kelas').value = urutanKelasTampil.join(", ");
+}
+
+function terapkanUrutanKelas() {
+    const raw = document.getElementById('input-urutan-kelas').value;
+    const listBaru = raw.split(",").map(s => s.trim()).filter(s => s !== "");
+
+    if (listBaru.length === 0) {
+        alert("Daftar urutan kelas tidak boleh kosong!");
+        return;
+    }
+
+    // Pastikan setiap kelas baru yang diketik user juga punya slot di jadwalMatriks jika tabel sudah terbentuk
+    if (Object.keys(jadwalMatriks).length > 0) {
+        STRUKTUR_WAKTU.forEach(hObj => {
+            hObj.jamList.forEach((_, jIdx) => {
+                listBaru.forEach(kls => {
+                    if (jadwalMatriks[hObj.hari][jIdx][kls] === undefined) {
+                        jadwalMatriks[hObj.hari][jIdx][kls] = (hObj.hari === "SENIN" && jIdx === 0)
+                            ? { kode: "UPACARA", nama: "Upacara Bendera", mapel: "UPACARA", locked: true }
+                            : null;
+                    }
+                });
+            });
+        });
+    }
+
+    urutanKelasTampil = listBaru;
+    document.getElementById('jumlah-kelas-terdeteksi').innerText = urutanKelasTampil.length;
+    isiDropdownGuru();
+
+    if (document.getElementById('panel-hasil').style.display !== 'none') {
+        renderTabelMaster();
+        setBanner("✅ Urutan kolom kelas berhasil diperbarui!", false, true);
+    } else {
+        alert(`Urutan ${urutanKelasTampil.length} kelas berhasil disimpan! Sekarang klik tombol 'Susun Ulang Semua'.`);
+    }
+}
+
+// ==========================================
+// 4. OPSI B: MUAT JADWAL YANG SUDAH ADA (.CSV)
 // ==========================================
 function prosesUploadJadwalLama() {
     const fileInput = document.getElementById('csv-jadwal-lama');
@@ -124,12 +243,30 @@ function prosesUploadJadwalLama() {
     const reader = new FileReader();
     reader.onload = function(e) {
         const barisList = parseCSVText(e.target.result);
+        if (barisList.length < 2) {
+            tampilStatus('status-jadwal-lama', "File CSV kosong atau tidak valid.", false);
+            return;
+        }
+
+        // Ambil daftar kelas secara dinamis dari baris header pertama (kolom index 3 ke kanan)
+        const headerCols = barisList[0];
+        urutanKelasTampil = [];
+        for (let c = 3; c < headerCols.length; c++) {
+            const namaKls = (headerCols[c] || "").trim();
+            if (namaKls !== "") urutanKelasTampil.push(namaKls);
+        }
+
+        if (urutanKelasTampil.length === 0) {
+            tampilStatus('status-jadwal-lama', "Header kelas tidak ditemukan. Pastikan kolom A=HARI, B=JAM KE, C=WAKTU, D..dst=Nama Kelas.", false);
+            return;
+        }
+
+        tampilkanPanelUrutanKelas();
         jadwalMatriks = buatMatriksKosong();
         let jumlahTerisi = 0;
-        let daftarKodeUnik = new Set();
 
-        barisList.forEach(cols => {
-            if (cols.length < 5) return;
+        barisList.forEach((cols, rIdx) => {
+            if (rIdx === 0 || cols.length < 4) return;
             const hari = (cols[0] || "").toUpperCase().trim();
             const jamKe = parseInt((cols[1] || "").trim());
 
@@ -137,9 +274,8 @@ function prosesUploadJadwalLama() {
             const jIdx = jamKe - 1;
             if (!jadwalMatriks[hari][jIdx]) return;
 
-            // Kolom index 3 s.d. 26 adalah 24 kelas sesuai URUTAN_KELAS_JADWAL
-            for (let k = 0; k < URUTAN_KELAS_JADWAL.length; k++) {
-                const kls = URUTAN_KELAS_JADWAL[k];
+            for (let k = 0; k < urutanKelasTampil.length; k++) {
+                const kls = urutanKelasTampil[k];
                 const isiSel = (cols[k + 3] || "").trim().toUpperCase();
 
                 if (isiSel === "UPACARA") {
@@ -151,7 +287,6 @@ function prosesUploadJadwalLama() {
                         mapel: "Mapel Terjadwal",
                         locked: false
                     };
-                    daftarKodeUnik.add(isiSel);
                     jumlahTerisi++;
                 } else {
                     jadwalMatriks[hari][jIdx][kls] = null;
@@ -159,12 +294,6 @@ function prosesUploadJadwalLama() {
             }
         });
 
-        if (jumlahTerisi === 0) {
-            tampilStatus('status-jadwal-lama', "Format CSV jadwal tidak dikenali. Pastikan kolom A=HARI, B=JAM KE, C=WAKTU, D..AA=24 Kelas.", false);
-            return;
-        }
-
-        // Bangun ulang dataBebanMengajar dari jadwal yang dimuat agar bisa di-re-generate jika perlu
         hitungUlangBebanDariMatriks();
         renderRingkasan();
         isiDropdownGuru();
@@ -172,7 +301,7 @@ function prosesUploadJadwalLama() {
         document.getElementById('panel-hasil').style.display = 'block';
 
         const hasilAudit = auditTabrakanSeluruhJadwal();
-        tampilStatus('status-jadwal-lama', `Jadwal lama berhasil dimuat (${jumlahTerisi} slot aktif).`, true);
+        tampilStatus('status-jadwal-lama', `Jadwal dimuat (${urutanKelasTampil.length} kelas, ${jumlahTerisi} slot aktif).`, true);
         updateInfoAudit(hasilAudit);
     };
     reader.readAsText(fileInput.files[0]);
@@ -182,7 +311,7 @@ function hitungUlangBebanDariMatriks() {
     const rekap = {};
     STRUKTUR_WAKTU.forEach(hObj => {
         hObj.jamList.forEach((_, jIdx) => {
-            URUTAN_KELAS_JADWAL.forEach(kls => {
+            urutanKelasTampil.forEach(kls => {
                 const slot = jadwalMatriks[hObj.hari][jIdx][kls];
                 if (slot && slot.kode !== "UPACARA") {
                     const key = `${slot.kode}|${kls}|${slot.mapel}`;
@@ -198,7 +327,7 @@ function hitungUlangBebanDariMatriks() {
 }
 
 // ==========================================
-// 4. ALGORITMA GENERATOR (MENDUKUNG PARTIAL RE-GENERATE)
+// 5. ALGORITMA GENERATOR (MULTI-ATTEMPT + SMART SWAP)
 // ==========================================
 function pecahJadiBlok(jp) {
     if (jp <= 3) return [jp];
@@ -219,15 +348,14 @@ function generateJadwalSMK(pertahankanLocked) {
         return;
     }
 
-    // Jika mode pertahankanLocked = true, hitung dulu beban yang SUDAH terkunci agar tidak dobel
     let matriksDasar = buatMatriksKosong();
-    let bebanTerkunci = {}; // key: "KODE|KELAS" -> jumlah JP terkunci
+    let bebanTerkunci = {};
 
     if (pertahankanLocked && Object.keys(jadwalMatriks).length > 0) {
         STRUKTUR_WAKTU.forEach(hObj => {
             hObj.jamList.forEach((_, jIdx) => {
-                URUTAN_KELAS_JADWAL.forEach(kls => {
-                    const slot = jadwalMatriks[hObj.hari][jIdx][kls];
+                urutanKelasTampil.forEach(kls => {
+                    const slot = jadwalMatriks[hObj.hari]?.[jIdx]?.[kls];
                     if (slot && slot.locked && slot.kode !== "UPACARA") {
                         matriksDasar[hObj.hari][jIdx][kls] = { ...slot };
                         const k = `${slot.kode}|${kls}`;
@@ -238,7 +366,6 @@ function generateJadwalSMK(pertahankanLocked) {
         });
     }
 
-    // Kurangi beban yang akan di-generate dengan slot yang sudah dikunci
     let bebanSisa = [];
     dataBebanMengajar.forEach(d => {
         const k = `${d.kode}|${d.kelas}`;
@@ -247,7 +374,6 @@ function generateJadwalSMK(pertahankanLocked) {
         if (sisaJp > 0) {
             bebanSisa.push({ ...d, jp: sisaJp });
         }
-        // Kurangi counter agar tidak double-count jika mapel sama
         if (sudahAda > 0) bebanTerkunci[k] = Math.max(0, sudahAda - d.jp);
     });
 
@@ -259,7 +385,6 @@ function generateJadwalSMK(pertahankanLocked) {
     });
 
     for (let attempt = 0; attempt < 60; attempt++) {
-        // Kloning matriksDasar
         let matriks = JSON.parse(JSON.stringify(matriksDasar));
         let daftarBlok = [];
 
@@ -268,7 +393,7 @@ function generateJadwalSMK(pertahankanLocked) {
                 daftarBlok.push({
                     kode: tugas.kode, nama: tugas.nama, mapel: tugas.mapel,
                     kelas: tugas.kelas, durasi: durasi,
-                    skor: (durasi * 100) + (totalJpGuru[tugas.kode] * 2) + totalJpKelas[tugas.kelas]
+                    skor: (durasi * 100) + (totalJpGuru[tugas.kode] * 2) + (totalJpKelas[tugas.kelas] || 0)
                 });
             });
         });
@@ -316,11 +441,12 @@ function generateJadwalSMK(pertahankanLocked) {
     if (minSisaJP === 0) {
         infoEl.style.color = "#166534";
         infoEl.innerText = pertahankanLocked
-            ? "✅ SUKSES! Sel yang terkunci tetap aman dan seluruh sisa jam tersusun tanpa bentrok."
-            : "✅ SUKSES 100%! Semua jam di 24 kelas tersusun tanpa tabrakan.";
+            ? `✅ SUKSES! Sel terkunci aman & seluruh sisa jam di ${urutanKelasTampil.length} kelas tersusun tanpa bentrok.`
+            : `✅ SUKSES 100%! Semua jam di ${urutanKelasTampil.length} kelas tersusun tanpa tabrakan.`;
     } else {
         infoEl.style.color = "#b91c1c";
-        infoEl.innerText = `⚠️ Tersisa ${minSisaJP} JP belum terpasang karena slot penuh.`;
+        const detailGagal = bestGagalList.map(b => `${b.kode} (${b.kelas})`).join(", ");
+        infoEl.innerText = `⚠️ Tersisa ${minSisaJP} JP (${detailGagal}) belum terpasang karena slot penuh.`;
     }
 }
 
@@ -330,7 +456,7 @@ function buatMatriksKosong() {
         m[hObj.hari] = {};
         hObj.jamList.forEach((_, jIdx) => {
             m[hObj.hari][jIdx] = {};
-            URUTAN_KELAS_JADWAL.forEach(kls => {
+            urutanKelasTampil.forEach(kls => {
                 if (hObj.hari === "SENIN" && jIdx === 0) {
                     m[hObj.hari][jIdx][kls] = { kode: "UPACARA", nama: "Upacara Bendera", mapel: "UPACARA", locked: true };
                 } else {
@@ -405,7 +531,7 @@ function cekMapelDiHari(matriks, hari, kelas, mapel) {
 }
 
 function isGuruBebas(matriks, hari, jamCek, kodeGuru) {
-    for (let kls of URUTAN_KELAS_JADWAL) {
+    for (let kls of urutanKelasTampil) {
         const isi = matriks[hari][jamCek][kls];
         if (isi && isi.kode === kodeGuru) return false;
     }
@@ -422,15 +548,14 @@ function isSlotAman(matriks, hari, jamMulai, durasi, kelasTarget, kodeGuru) {
 }
 
 // ==========================================
-// 5. ALGORITMA MODIFIKASI MANUAL (SWAP, LOCK, AUDIT BENTROK)
+// 6. MODIFIKASI MANUAL (SWAP, LOCK, PERGANTIAN GURU)
 // ==========================================
 function klikSelJadwal(hari, jamIdx, kelas) {
     const slot = jadwalMatriks[hari][jamIdx][kelas];
-    if (slot && slot.kode === "UPACARA") return; // Upacara tidak bisa diubah
+    if (slot && slot.kode === "UPACARA") return;
 
     const mode = document.getElementById('mode-klik').value;
 
-    // MODE 1: LOCK / UNLOCK SEL
     if (mode === "LOCK") {
         if (!slot) {
             setBanner("Tidak bisa mengunci sel yang kosong.", true);
@@ -442,7 +567,6 @@ function klikSelJadwal(hari, jamIdx, kelas) {
         return;
     }
 
-    // MODE 2: KOSONGKAN SEL
     if (mode === "CLEAR") {
         if (!slot) return;
         if (slot.locked) {
@@ -456,7 +580,6 @@ function klikSelJadwal(hari, jamIdx, kelas) {
         return;
     }
 
-    // MODE 3: TUKAR POSISI (SWAP ANTI-TABRAKAN)
     if (!selTerpilih) {
         if (slot && slot.locked) {
             setBanner("Sel ini terkunci 🔒! Buka kuncinya dulu sebelum ditukar.", true);
@@ -467,7 +590,6 @@ function klikSelJadwal(hari, jamIdx, kelas) {
         setBanner(`🟡 Sel dipilih: <b>${kelas} — ${hari} Jam ke-${jamIdx + 1} (${labelIsi})</b>. Sekarang klik sel tujuan di kelas <b>${kelas}</b> untuk menukar posisi!`, false);
         renderTabelMaster();
     } else {
-        // Jika klik sel yang sama, batalkan pilihan
         if (selTerpilih.hari === hari && selTerpilih.jamIdx === jamIdx && selTerpilih.kelas === kelas) {
             selTerpilih = null;
             setBanner("Pilihan dibatalkan.", false);
@@ -475,7 +597,6 @@ function klikSelJadwal(hari, jamIdx, kelas) {
             return;
         }
 
-        // Validasi: Pertukaran hanya boleh di kelas yang sama agar jumlah JP kelas tidak kacau
         if (selTerpilih.kelas !== kelas) {
             setBanner(`❌ Pertukaran ditolak! Kamu memilih sel di <b>${selTerpilih.kelas}</b>, tapi tujuanmu di <b>${kelas}</b>. Tukar hanya bisa dilakukan di dalam kelas yang sama.`, true);
             selTerpilih = null;
@@ -490,11 +611,9 @@ function klikSelJadwal(hari, jamIdx, kelas) {
             return;
         }
 
-        // Eksekusi validasi anti-tabrakan dua arah!
         const item1 = jadwalMatriks[selTerpilih.hari][selTerpilih.jamIdx][kelas];
         const item2 = jadwalMatriks[hari][jamIdx][kelas];
 
-        // Cek apakah guru item1 bentrok di waktu tujuan (hari, jamIdx) pada kelas LAIN
         if (item1) {
             const bentrok1 = cariBentrokGuru(item1.kode, hari, jamIdx, kelas);
             if (bentrok1) {
@@ -505,7 +624,6 @@ function klikSelJadwal(hari, jamIdx, kelas) {
             }
         }
 
-        // Cek apakah guru item2 bentrok di waktu asal (selTerpilih.hari, selTerpilih.jamIdx) pada kelas LAIN
         if (item2) {
             const bentrok2 = cariBentrokGuru(item2.kode, selTerpilih.hari, selTerpilih.jamIdx, kelas);
             if (bentrok2) {
@@ -516,7 +634,6 @@ function klikSelJadwal(hari, jamIdx, kelas) {
             }
         }
 
-        // AMAN! Lakukan pertukaran
         jadwalMatriks[selTerpilih.hari][selTerpilih.jamIdx][kelas] = item2;
         jadwalMatriks[hari][jamIdx][kelas] = item1;
 
@@ -528,23 +645,20 @@ function klikSelJadwal(hari, jamIdx, kelas) {
 }
 
 function cariBentrokGuru(kodeGuru, hari, jamIdx, kecualiKelas) {
-    for (let kls of URUTAN_KELAS_JADWAL) {
+    for (let kls of urutanKelasTampil) {
         if (kls === kecualiKelas) continue;
         const isi = jadwalMatriks[hari][jamIdx][kls];
-        if (isi && isi.kode === kodeGuru) {
-            return kls; // Mengembalikan nama kelas tempat guru tersebut bentrok
-        }
+        if (isi && isi.kode === kodeGuru) return kls;
     }
     return null;
 }
 
-// Audit seluruh tabel (berguna saat import jadwal lama dari CSV)
 function auditTabrakanSeluruhJadwal() {
     let daftarBentrok = [];
     STRUKTUR_WAKTU.forEach(hObj => {
         hObj.jamList.forEach((_, jIdx) => {
             const terpakai = {};
-            URUTAN_KELAS_JADWAL.forEach(kls => {
+            urutanKelasTampil.forEach(kls => {
                 const slot = jadwalMatriks[hObj.hari][jIdx][kls];
                 if (slot && slot.kode !== "UPACARA") {
                     if (terpakai[slot.kode]) {
@@ -585,8 +699,102 @@ function ubahModeKlik() {
     renderTabelMaster();
 }
 
+function prosesPergantianGuru() {
+    const kodeLama = document.getElementById('guru-lama-select').value;
+    const targetKelas = document.getElementById('kelas-ganti-select').value;
+    const kodeBaru = document.getElementById('kode-pengganti-input').value.trim().toUpperCase();
+
+    if (!kodeLama) {
+        setBanner("❌ Pilih dulu guru lama yang pensiun/pindah pada dropdown!", true);
+        return;
+    }
+    if (!kodeBaru || kodeBaru === "UPACARA") {
+        setBanner("❌ Masukkan kode guru pengganti yang valid!", true);
+        return;
+    }
+    if (kodeLama === kodeBaru) {
+        setBanner("❌ Kode guru pengganti tidak boleh sama dengan guru lama.", true);
+        return;
+    }
+
+    let jumlahLangsungAman = 0;
+    let antreanBentrok = [];
+
+    STRUKTUR_WAKTU.forEach(hObj => {
+        hObj.jamList.forEach((_, jIdx) => {
+            urutanKelasTampil.forEach(kls => {
+                if (targetKelas !== "ALL" && kls !== targetKelas) return;
+
+                const slot = jadwalMatriks[hObj.hari][jIdx][kls];
+                if (slot && slot.kode === kodeLama) {
+                    const bentrokDiKelas = cariBentrokGuru(kodeBaru, hObj.hari, jIdx, kls);
+
+                    if (!bentrokDiKelas) {
+                        slot.kode = kodeBaru;
+                        slot.nama = `Guru (${kodeBaru})`;
+                        jumlahLangsungAman++;
+                    } else {
+                        antreanBentrok.push({
+                            hariAsal: hObj.hari,
+                            jamAsal: jIdx,
+                            kelas: kls,
+                            mapel: slot.mapel
+                        });
+                        jadwalMatriks[hObj.hari][jIdx][kls] = null;
+                    }
+                }
+            });
+        });
+    });
+
+    if (jumlahLangsungAman === 0 && antreanBentrok.length === 0) {
+        setBanner(`⚠️ Guru <b>${kodeLama}</b> tidak ditemukan mengajar pada filter kelas yang dipilih.`, true);
+        return;
+    }
+
+    let berhasilDirelokasi = 0;
+    let gagalDirelokasi = [];
+
+    antreanBentrok.forEach(item => {
+        const blokPengganti = {
+            kode: kodeBaru,
+            nama: `Guru (${kodeBaru})`,
+            mapel: item.mapel,
+            kelas: item.kelas,
+            durasi: 1
+        };
+
+        if (cobaTempatkanBlok(jadwalMatriks, blokPengganti, false) || cobaTukarPosisi(jadwalMatriks, blokPengganti)) {
+            berhasilDirelokasi++;
+        } else {
+            gagalDirelokasi.push(`${item.kelas} (${item.hari} Jam ${item.jamAsal + 1})`);
+        }
+    });
+
+    hitungUlangBebanDariMatriks();
+    renderRingkasan();
+    isiDropdownGuru();
+    renderTabelMaster();
+    updateInfoAudit(auditTabrakanSeluruhJadwal());
+
+    document.getElementById('kode-pengganti-input').value = '';
+
+    if (gagalDirelokasi.length === 0) {
+        setBanner(
+            `✅ Pergantian <b>${kodeLama} → ${kodeBaru}</b> sukses 100%! (${jumlahLangsungAman} jam langsung cocok, ${berhasilDirelokasi} jam bentrok berhasil digeser otomatis tanpa tabrakan).`,
+            false,
+            true
+        );
+    } else {
+        setBanner(
+            `⚠️ ${jumlahLangsungAman + berhasilDirelokasi} jam terpasang, namun ada ${gagalDirelokasi.length} jam yang mentok di: ${gagalDirelokasi.join(", ")}.`,
+            true
+        );
+    }
+}
+
 // ==========================================
-// 6. RENDER RINGKASAN, TABEL MASTER, EXPORT & LOGO
+// 7. RENDER TABEL DINAMIS, TEMPLATE CSV, EXPORT & LOGO
 // ==========================================
 function tampilStatus(idBox, pesan, sukses) {
     const box = document.getElementById(idBox);
@@ -623,13 +831,26 @@ function renderRingkasan() {
 
 function isiDropdownGuru() {
     const select = document.getElementById('filter-guru');
+    const selectLama = document.getElementById('guru-lama-select');
+    const selectKelas = document.getElementById('kelas-ganti-select');
+
     const mapGuru = new Map();
     dataBebanMengajar.forEach(d => mapGuru.set(d.kode, d.nama));
 
     select.innerHTML = '<option value="ALL">-- Sorot Semua Kode Guru --</option>';
+    if (selectLama) selectLama.innerHTML = '<option value="">-- Guru Lama (Pensiun/Pindah) --</option>';
+
     [...mapGuru.entries()].sort().forEach(([kode, nama]) => {
         select.innerHTML += `<option value="${kode}">${kode} - ${nama}</option>`;
+        if (selectLama) selectLama.innerHTML += `<option value="${kode}">${kode} - ${nama}</option>`;
     });
+
+    if (selectKelas) {
+        selectKelas.innerHTML = '<option value="ALL">Semua Kelas yang Diajar</option>';
+        urutanKelasTampil.forEach(kls => {
+            selectKelas.innerHTML += `<option value="${kls}">Hanya Kelas ${kls}</option>`;
+        });
+    }
 }
 
 function renderTabelMaster() {
@@ -639,15 +860,10 @@ function renderTabelMaster() {
     let html = `
         <thead>
             <tr>
-                <th rowspan="2">HARI</th>
-                <th rowspan="2">JAM KE</th>
-                <th rowspan="2">WAKTU</th>
-                <th colspan="8">KELAS X</th>
-                <th colspan="8">KELAS XI</th>
-                <th colspan="8">KELAS XII</th>
-            </tr>
-            <tr class="sub-header">
-                ${URUTAN_KELAS_JADWAL.map(k => `<th>${k.replace(/^(X|XI|XII)\s/, '')}</th>`).join('')}
+                <th>HARI</th>
+                <th>JAM KE</th>
+                <th>WAKTU</th>
+                ${urutanKelasTampil.map(k => `<th>${k}</th>`).join('')}
             </tr>
         </thead>
         <tbody>
@@ -659,8 +875,8 @@ function renderTabelMaster() {
             if (jIdx === 0) html += `<td class="col-hari" rowspan="${hObj.jamList.length}">${hObj.hari}</td>`;
             html += `<td>${jIdx + 1}</td><td class="col-jam">${waktu}</td>`;
 
-            URUTAN_KELAS_JADWAL.forEach(kls => {
-                const slot = jadwalMatriks[hObj.hari][jIdx][kls];
+            urutanKelasTampil.forEach(kls => {
+                const slot = jadwalMatriks[hObj.hari]?.[jIdx]?.[kls];
                 if (slot && slot.kode === "UPACARA") {
                     html += `<td class="slot-upacara">UPACARA</td>`;
                 } else {
@@ -688,13 +904,28 @@ function renderTabelMaster() {
     tabel.innerHTML = html;
 }
 
+function downloadTemplateLamp1() {
+    const contohCSV = [
+        "NO,NAMA GURU,KODE GURU,MATA PELAJARAN,X IPA 1,X IPA 2,XI IPA 1,XI IPA 2,XII IPA 1,XII IPA 2,JUMLAH",
+        "1,\"Budi Santoso, S.Pd\",BD,Matematika,4,4,4,,,,12",
+        "2,\"Siti Aminah, M.Pd\",ST,Bahasa Indonesia,,,4,4,4,4,16",
+        "3,\"Andi Wijaya, S.Kom\",AW,Informatika,2,2,2,2,,,8"
+    ].join("\n");
+
+    const blob = new Blob([contohCSV], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "Template_Pembagian_Jam_Universal.csv";
+    link.click();
+}
+
 function exportKeCSV() {
-    let csv = [["HARI", "JAM KE", "WAKTU", ...URUTAN_KELAS_JADWAL].join(",")];
+    let csv = [["HARI", "JAM KE", "WAKTU", ...urutanKelasTampil].join(",")];
     STRUKTUR_WAKTU.forEach(hObj => {
         hObj.jamList.forEach((waktu, jIdx) => {
             let row = [hObj.hari, jIdx + 1, `"${waktu}"`];
-            URUTAN_KELAS_JADWAL.forEach(kls => {
-                const slot = jadwalMatriks[hObj.hari][jIdx][kls];
+            urutanKelasTampil.forEach(kls => {
+                const slot = jadwalMatriks[hObj.hari]?.[jIdx]?.[kls];
                 row.push(slot ? `"${slot.kode}"` : "");
             });
             csv.push(row.join(","));
@@ -703,7 +934,7 @@ function exportKeCSV() {
     const blob = new Blob([csv.join("\n")], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = "Jadwal_SMKN1_Muntok_Revisi.csv";
+    link.download = "Jadwal_Pelajaran_AntiTabrakan.csv";
     link.click();
 }
 
@@ -713,10 +944,13 @@ function resetSemua() {
     document.getElementById('csv-jadwal-lama').value = '';
     document.getElementById('status-import').style.display = 'none';
     document.getElementById('status-jadwal-lama').style.display = 'none';
+    document.getElementById('panel-urutan-kelas').style.display = 'none';
     document.getElementById('panel-ringkasan').style.display = 'none';
     document.getElementById('panel-hasil').style.display = 'none';
     dataBebanMengajar = [];
     jadwalMatriks = {};
+    daftarKelasCSV = [];
+    urutanKelasTampil = [];
     selTerpilih = null;
 }
 
