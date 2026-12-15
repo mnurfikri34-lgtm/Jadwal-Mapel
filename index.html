@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Generator & Editor Jadwal SMKN 1 Muntok - Anti Tabrakan</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header class="app-header">
+            <div class="header-left">
+                <img id="logo-sekolah" src="logo.png" alt="Logo Sekolah" onerror="this.src='https://via.placeholder.com/70?text=LOGO'">
+                <div>
+                    <h1>Penyusun & Editor Jadwal Otomatis (Format SK)</h1>
+                    <p>SMK Negeri 1 Muntok — Generate dari <b>lamp 1</b> atau modifikasi jadwal yang sudah ada.</p>
+                </div>
+            </div>
+            <div class="header-right">
+                <label for="upload-logo" class="btn-logo">🖼️ Ganti Logo</label>
+                <input type="file" id="upload-logo" accept="image/*" style="display: none;" onchange="gantiLogo(event)">
+            </div>
+        </header>
+
+        <!-- STEP 1: SUMBER DATA (LAMP 1 ATAU JADWAL LAMA) -->
+        <div class="grid-2-col">
+            <!-- Opsi A: Generate Baru dari Lamp 1 -->
+            <section class="card">
+                <div class="card-header">
+                    <h3>Opsi A: Buat Baru dari <code>lamp 1</code> (.csv)</h3>
+                </div>
+                <p class="desc-text">Unggah file CSV pembagian jam mengajar untuk menyusun jadwal baru dari nol.</p>
+                <div class="btn-row">
+                    <input type="file" id="csv-file" accept=".csv" class="file-input">
+                    <button class="btn-primary" onclick="prosesUploadCSV()">📂 Baca Lamp 1</button>
+                </div>
+                <div id="status-import" class="status-box"></div>
+            </section>
+
+            <!-- Opsi B: Modifikasi Jadwal yang Sudah Ada -->
+            <section class="card">
+                <div class="card-header">
+                    <h3>Opsi B: Muat Jadwal yang Sudah Ada (.csv)</h3>
+                </div>
+                <p class="desc-text">Unggah file CSV hasil export jadwal sebelumnya untuk diedit, ditukar, atau di-lock sebagian.</p>
+                <div class="btn-row">
+                    <input type="file" id="csv-jadwal-lama" accept=".csv" class="file-input">
+                    <button class="btn-warning" onclick="prosesUploadJadwalLama()">📥 Muat Jadwal</button>
+                </div>
+                <div id="status-jadwal-lama" class="status-box"></div>
+            </section>
+        </div>
+
+        <!-- STEP 2: RINGKASAN DATA & GENERATE -->
+        <section class="card" id="panel-ringkasan" style="display:none;">
+            <div class="card-header">
+                <h3>Data Beban Mengajar: <span id="stat-guru">0</span> Guru | <span id="stat-tugas">0</span> Penugasan | <span id="stat-jp">0</span> JP</h3>
+                <div class="btn-row" style="margin-top:0;">
+                    <button class="btn-success" onclick="generateJadwalSMK(false)">⚡ Susun Ulang Semua</button>
+                    <button class="btn-primary" onclick="generateJadwalSMK(true)" title="Hanya menyusun ulang sel yang tidak dikunci">🔄 Susun Ulang (Pertahankan yang Dikunci 🔒)</button>
+                </div>
+            </div>
+            <div class="table-scroll mini-table">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Kode</th>
+                            <th>Nama Guru</th>
+                            <th>Mata Pelajaran</th>
+                            <th>Kelas</th>
+                            <th>JP</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabel-beban"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- STEP 3: HASIL & EDITOR JADWAL MATRIKS 24 KELAS -->
+        <section class="card" id="panel-hasil" style="display:none;">
+            <div class="result-toolbar">
+                <div>
+                    <h3>Editor Jadwal Pelajaran (Master 24 Kelas)</h3>
+                    <small id="info-bentrok" style="color: #166534; font-weight: bold;"></small>
+                </div>
+                <div class="filter-group">
+                    <select id="mode-klik" onchange="ubahModeKlik()">
+                        <option value="SWAP">🔄 Mode Klik: Tukar Posisi (Swap)</option>
+                        <option value="LOCK">🔒 Mode Klik: Kunci / Buka Kunci Sel</option>
+                        <option value="CLEAR">🧹 Mode Klik: Kosongkan Sel</option>
+                    </select>
+                    <select id="filter-guru" onchange="renderTabelMaster()">
+                        <option value="ALL">-- Sorot Semua Guru --</option>
+                    </select>
+                    <button class="btn-export" onclick="exportKeCSV()">📊 Download CSV</button>
+                    <button class="btn-danger" onclick="resetSemua()">🗑️ Reset</button>
+                </div>
+            </div>
+
+            <!-- Banner Notifikasi Mode Tukar / Error Bentrok -->
+            <div id="editor-banner" class="editor-banner">
+                💡 <b>Tips Edit:</b> Klik sel jadwal pertama, lalu klik sel tujuan di kelas yang sama untuk menukar jam secara otomatis (sistem akan menolak jika guru bentrok).
+            </div>
+
+            <div class="table-scroll master-scroll">
+                <table id="tabel-master"></table>
+            </div>
+        </section>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
