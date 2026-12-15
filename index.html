@@ -97,6 +97,23 @@
                 </div>
             </div>
 
+            <!-- PANEL PERGANTIAN GURU (PENSIUN / PINDAH) -->
+            <div class="replace-bar">
+                <span style="font-weight: bold; font-size: 13px; color: #0f172a;">🔁 Pergantian Guru:</span>
+                
+                <select id="guru-lama-select" title="Pilih guru yang pensiun/pindah">
+                    <option value="">-- Guru Lama (Pensiun/Pindah) --</option>
+                </select>
+
+                <select id="kelas-ganti-select" title="Berlaku untuk semua kelas atau kelas tertentu">
+                    <option value="ALL">Semua Kelas yang Diajar</option>
+                </select>
+
+                <input type="text" id="kode-pengganti-input" placeholder="Kode Pengganti (cth: BR)" class="input-kode">
+
+                <button class="btn-warning" onclick="prosesPergantianGuru()">⚡ Ganti & Bereskan Tabrakan</button>
+            </div>
+
             <!-- Banner Notifikasi Mode Tukar / Error Bentrok -->
             <div id="editor-banner" class="editor-banner">
                 💡 <b>Tips Edit:</b> Klik sel jadwal pertama, lalu klik sel tujuan di kelas yang sama untuk menukar jam secara otomatis (sistem akan menolak jika guru bentrok).
